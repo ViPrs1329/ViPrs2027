@@ -10,3 +10,4 @@ src/ctre_sim/
 *.wpilog
 *.hoot
 .venv
+.vscode

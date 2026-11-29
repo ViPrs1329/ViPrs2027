@@ -57,6 +57,48 @@
 - **Deploy to SystemCore:** `python -m robotpy sync`
 - **Introspect 2027 APIs:** Always check `dir()` / `inspect.signature()` on local `2027.0.0a8` packages before writing boilerplate for moved classes.
 
+## Phoenix 6 (`v26.70.0a2`) & CAN Topology (2027 SystemCore)
+
+- **Installed Version:** `phoenix6==26.70.0a2` (requires matching `26.70.x` device firmware and Phoenix Tuner X `2026.10.x`+ Preview; 2026 `26.3.x` builds/firmware are incompatible).
+- **SystemCore Native CAN-FD Buses (0-indexed):**
+  - SystemCore exposes **5 onboard CAN-FD buses** named **`can_s0` through `can_s4`** (indices `0`–`4`).
+  - *(Note: MotionCore buses `can_d0`–`can_d19` map to indices `5`–`24` if used).*
+  - **Explicit Bus Rule:** Always specify the `CANBus` explicitly—never rely on a default parameterless `CANBus()` constructor, as defaults vary across frameworks (`can_s0` vs. `can_s2`).
+- **CANivore Support:**
+  - USB **CANivores** remain legal and supported in 2027 (e.g., for legacy CANivore Pro licensing or >5 buses). Reference a CANivore by its configured name via `CANBus("<canivore_name>")`.
+
+### Critical Phoenix 6 `26.70.0a2` Breaking Changes (Do NOT Use Legacy APIs)
+
+1. **No Raw String CAN Bus Arguments in Device Constructors:**
+   - Device constructors accepting a raw bus string (e.g., `TalonFX(1, "can_s0")` or `TalonFX(1, "rio")`) are **removed**. Always pass a `CANBus` instance:
+     ```python
+     from phoenix6 import CANBus
+     from phoenix6.hardware import TalonFX
+     from wpilib import CANPort
+
+     # By bus name ("can_s0"-"can_s4" or CANivore name):
+     motor = TalonFX(1, CANBus("can_s0"))
+
+     # Or via WPILib CANPort enum (replaces removed CANBus.systemcore(int)):
+     motor = TalonFX(1, CANBus(CANPort.kCAN_S0))
+     ```
+2. **`CANBus.systemcore(int)` Removed:**
+   - Replaced by `CANBus(CANPort)` using WPILib's `CANPort` enum.
+3. **`HootReplay` API Replaced:**
+   - Static `HootReplay.load_file()` / `HootReplay.close_file()` and `CANBus` constructors taking a hoot log path were **removed**.
+   - Instantiate `replay = HootReplay("<path>")` **before** constructing any hardware devices, and call `replay.close()` when finished.
+4. **Unified `.hoot` Logs & `SignalLogger` Signature:**
+   - All CAN buses now record into a single unified `.hoot` file (requires `owlet` `26.70.0`+ for conversion).
+   - `SignalLogger` logging methods now take an optional **timestamp** (in seconds/monotonic units) as the final parameter instead of a latency value.
+
+### Robot CAN Bus Assignment Map
+<!-- Update these assignments to match your robot's actual wiring -->
+- `can_s0` (Bus 0): Drivetrain / Swerve modules & Pigeon 2.0
+- `can_s1` (Bus 1): Superstructure / Mechanisms
+- `can_s2` (Bus 2): Spare / Auxiliary
+- `can_s3` (Bus 3): Spare / Auxiliary
+- `can_s4` (Bus 4): Spare / Auxiliary
+
 # About the Robot
 ## CAN Topology
 - Our swerve drivetrain runs off of CAN bus 0

@@ -1,319 +1,181 @@
-import commands2.button
-from commands2 import SequentialCommandGroup
-from commands2.button import CommandXboxController
-from commands2.button import CommandJoystick
-from commands2.sysid import SysIdRoutine
-from commands2.commandscheduler import CommandScheduler
+import math
 
-from pathplannerlib.auto import AutoBuilder
-from pathplannerlib.auto import NamedCommands
-from pathplannerlib.auto import PathPlannerAuto
-from pathplannerlib.events import EventTrigger
-from pathplannerlib.path import GoalEndState
-from pathplannerlib.path import PathConstraints
-from pathplannerlib.path import PathPlannerPath
-from pathplannerlib.path import Waypoint
-
-from wpimath.geometry import Pose2d
-from wpimath.geometry import Rotation2d
-from wpimath.geometry import Translation2d
-from wpimath.kinematics import ChassisSpeeds
-from wpimath.units import rotationsToRadians
-from wpimath import units
-from wpimath.filter import SlewRateLimiter
-from wpilib import SendableChooser
-from wpilib import SmartDashboard
-from wpilib import DriverStation
-from wpilib import XboxController
-
-from commands2 import Command
-from commands2 import PrintCommand
-from commands2 import InstantCommand
-from commands2 import RunCommand
-from commands2 import CommandScheduler
-from commands2 import SequentialCommandGroup
-from commands2 import WaitCommand
-from commands2.button import CommandXboxController
-from commands2.button import Trigger
+import commands2
+from commands2.button import CommandGamepad, Trigger
 
 from phoenix6 import swerve
+from wpilib import RobotState
+from wpimath import Rotation2d
+from wpimath.units import rotations_to_radians
 
-from subsystems.krakenDriveSubsystem import CommandSwerveDrivetrain
-from subsystems.intake import IntakeSubsystem
-from subsystems.feederSubsystem import FeederSubsystem
-from subsystems.shooterSubsystem import ShooterSubsystem
-from subsystems.hoodSubsystem import HoodSubsystem
-from subsystems.turretSubsystem import TurretSubsystem
-from subsystems.slapdownSubsystem import SlapdownSubsystem
-from subsystems.limelightSubsystem import LimelightSubsystem
-
+from commands.boilerCommand import BoilerCommand
+from constants import Controllers
+from driveTelemetry import Telemetry
 from generated.tuner_constants import TunerConstants
-from telemetry import Telemetry
+from subsystems.boilerSubsystem import BoilerSubsystem
+from subsystems.krakenDriveSubsystem import CommandSwerveDrivetrain
 
-from numpy import sqrt
-from typing import Callable
 
 class RobotContainer:
     """
-    This class is where the bulk of the robot's resources 
-    are declared. Here, subsystems are instantiated and commands 
-    and button bindings are configured.
+    This class is where the bulk of the robot's resources are declared.
+    Subsystems are instantiated here, and commands and button bindings are
+    configured.
     """
-    def __init__(self):
-        #TODO add other subsystems as needed
-        self.autoChooser: SendableChooser
-        self.drivetrain: CommandSwerveDrivetrain
-        self.drivingController: CommandXboxController
-        self.operatorController: CommandXboxController
-        self.driveInputScalar: float
+
+    def __init__(self) -> None:
+        self.maxSpeed: float = TunerConstants.speed_at_12_volts  # m/s at 12 V
+        self.maxAngularRate: float = rotations_to_radians(0.75)  # 3/4 rotation per second
+        self.driveInputScalar: float = 0.5
         self.filteredInputs: list[float] = [0.0, 0.0, 0.0]
-        self.intakeOut: bool = False
-        self.intaking: bool = False
 
         self.initSubsystems()
         self.initControls()
-        self.initCommands()
-        self.initAutoChooser()
+        self.initSwerveRequests()
         self.configureButtonBindings()
 
-        self.maxSpeed = (
-            TunerConstants.speed_at_12_volts
-        )  # speed_at_12_volts desired top speed
-        self.maxAngularRate = rotationsToRadians(
-            0.75
-        )  # 3/4 rotations per second max angular velocity
+        # Telemetry is published from the main robot loop (see updateTelemetry)
+        # instead of drivetrain.register_telemetry(). register_telemetry runs the
+        # Python callback on Phoenix's 250 Hz odometry thread, which fights the
+        # main loop for the GIL and causes loop overruns.
+        self._logger = Telemetry(self.maxSpeed)
 
+    def updateTelemetry(self) -> None:
+        """Publish drivetrain telemetry. Called once per loop from robot_periodic."""
+        self._logger.telemeterize(self.drivetrain.get_state())
+
+    # ------------------------------------------------------------------ setup
+
+    def initSubsystems(self) -> None:
+        """Instantiate the robot's subsystems."""
+        self.drivetrain: CommandSwerveDrivetrain = TunerConstants.create_drivetrain()
+        self.boilerSubsystem = BoilerSubsystem()
+
+    def initControls(self) -> None:
+        """Instantiate the robot's controllers.
+
+        2027: Gamepad is the SDL-backed generic controller class. Face buttons
+        use directional names (face_down/face_right/face_left/face_up) and the
+        sticks have a default deadband out of the box.
+        """
+        self.drivingController = CommandGamepad(Controllers.driverPort)
+        self.operatorController = CommandGamepad(Controllers.operatorPort)
+
+    def initSwerveRequests(self) -> None:
         self.drive = (
             swerve.requests.FieldCentric()
-            .with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
-            .with_rotational_deadband(
-                self.maxAngularRate * 0.25 * self.driveInputScalar
-            )  # Add a 10% deadband
-            .with_drive_request_type(
-                swerve.SwerveModule.DriveRequestType.VELOCITY
-            )  # Use closed-loop control for drive motors
+            .with_drive_request_type(swerve.SwerveModule.DriveRequestType.VELOCITY)
         )
+        self._applyDeadbands()
+
         self.brake = swerve.requests.SwerveDriveBrake()
         self.point = swerve.requests.PointWheelsAt()
-        self.forwardStraight = (
-            swerve.requests.RobotCentric()
-            .with_drive_request_type(
-                swerve.SwerveModule.DriveRequestType.OPEN_LOOP_VOLTAGE
-            )
+        self.idle = swerve.requests.Idle()
+
+    # --------------------------------------------------------- input shaping
+
+    def _applyDeadbands(self) -> None:
+        self.drive = (
+            self.drive
+            .with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
+            .with_rotational_deadband(self.maxAngularRate * 0.25 * self.driveInputScalar)
         )
 
-        self._logger = Telemetry(self.maxSpeed)
-        
-    def initAutoChooser(self):
-        self.autoChooser = AutoBuilder.buildAutoChooser("Autos")
-        SmartDashboard.putData("Auto Chooser", self.autoChooser)
+    def setDriveScalar(self, scalar: float) -> None:
+        self.driveInputScalar = scalar
+        self._applyDeadbands()
 
-    def initSubsystems(self):
-        """Instantiate the robot's subsystems."""
-        
-        # create subsystems
-        self.drivetrain = TunerConstants.create_drivetrain()
-        self.intake = IntakeSubsystem()
-        self.feeder = FeederSubsystem()
-        self.shooter = ShooterSubsystem()
-        self.hood = HoodSubsystem()
-        self.turret = TurretSubsystem()
-        self.slapdown = SlapdownSubsystem()
-        self.limelightSubsystem = LimelightSubsystem()
-        
-        #TODO add other subsystems as needed
-
-    def initControls(self):
-        """Instantiate the robot's control objects"""
-        
-        self.drivingController = CommandXboxController(0)
-        self.driveInputScalar = 0.5
-
-        # so i can test the driving without the program errroring out
-        self.operatorController = CommandXboxController(1)
-        #TODO verify that these are the correct ports
-        #TODO verify that we will need a xbox controller and a button board
-
-
-    def initCommands(self):
-        """Instantiate the robot's commands."""
-        
-        NamedCommands.registerCommand("marker1", PrintCommand("marker1"))
-        NamedCommands.registerCommand("marker2", PrintCommand("marker2"))
-        NamedCommands.registerCommand("Hello", PrintCommand("Hello"))
-        #TODO add other commands as needed
-
-    def inputShaper(self, x: float, y: float):
-        """Adds a gain curve to the controller input"""
-
-        d: float = sqrt(x ** 2 + y ** 2)
-
+    @staticmethod
+    def inputShaper(x: float, y: float) -> tuple[float, float]:
+        """Applies a cubic gain curve to the translation input, preserving direction."""
+        d = math.hypot(x, y)
         if d < 0.0001:
-            return (0, 0)
+            return (0.0, 0.0)
+        factor = min(d, 1.0) ** 3
+        return (factor * x / d, factor * y / d)
 
-        unitx = x / d
-        unity = y / d
-
-        d = min(d, 1)
-        factor: float = d ** 3
-        limitedFactor = factor
-
-        return (limitedFactor * unitx, limitedFactor * unity)
-
-    def rotInputShaper(self, x: float):
-        """Adds a gain curve to the rotation input"""
-            
+    @staticmethod
+    def rotInputShaper(x: float) -> float:
+        """Gain curve for the rotation input."""
         return x
-    
-    def goSlow(self):
-        self.driveInputScalar = 0.1
-        self.drive = self.drive.with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
-        self.drive = self.drive.with_rotational_deadband(self.maxAngularRate * 0.25 * self.driveInputScalar)
-        
-    def goMedium(self):
-        self.driveInputScalar = 0.5
-        self.drive = self.drive.with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
-        self.drive = self.drive.with_rotational_deadband(self.maxAngularRate * 0.25 * self.driveInputScalar)
 
-    def goFast(self):
-        self.driveInputScalar = 1.0
-        self.drive = self.drive.with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
-        self.drive = self.drive.with_rotational_deadband(self.maxAngularRate * 0.25 * self.driveInputScalar)
-
-    def updateFilteredInputs(self, targetInputs: list[float]):
-        """Updates the filtered speeds using a simple low-pass filter."""
-        alpha: float = 0.9  # Smoothing factor between 0 and 1
-        current = targetInputs
-        self.filteredInputs[0] = (
-            alpha * current[0] + (1 - alpha) * self.filteredInputs[0]
+    def updateFilteredInputs(self) -> None:
+        """Low-pass filters the driver stick inputs. Called from teleop_periodic."""
+        alpha = 0.9  # smoothing factor between 0 and 1
+        targets = (
+            self.drivingController.get_left_x(),
+            self.drivingController.get_left_y(),
+            self.drivingController.get_right_x(),
         )
-        self.filteredInputs[1] = (
-            alpha * current[1] + (1 - alpha) * self.filteredInputs[1]
-        )
-        self.filteredInputs[2] = (
-            alpha * current[2] + (1 - alpha) * self.filteredInputs[2]
-        )
+        for i, target in enumerate(targets):
+            self.filteredInputs[i] = alpha * target + (1 - alpha) * self.filteredInputs[i]
 
-    def toggleIntake(self):
-        self.intakeOut = not self.intakeOut
-        if self.intakeOut == True:
-            self.slapdown.extendIntake()
-        if self.intakeOut == False:
-            self.slapdown.retractIntake()
-
-    def toggleIntakeMotors(self):
-        self.intaking = not self.intaking
-        if self.intaking == True:
-            self.intake.startIntake()
-        if self.intaking == False:
-            self.intake.stopIntake()
-
-    def configureButtonBindings(self):
-        """Configure the button bindings for user input."""
-               
-        self.drivetrain.setDefaultCommand(
-            self.drivetrain.apply_request(
-                lambda: (
-                    self.drive.with_velocity_x(
-                       -self.inputShaper(self.filteredInputs[1], self.filteredInputs[0])[0] * self.maxSpeed * self.driveInputScalar
-                       # -self.drivingController.getLeftY() * self.maxSpeed * self.driveInputScalar
-                    ) # Drive forward with negative Y (forward)
-                    .with_velocity_y(
-                        -self.inputShaper(self.filteredInputs[1], self.filteredInputs[0])[1] * self.maxSpeed * self.driveInputScalar
-                        # -self.drivingController.getLeftX() * self.maxSpeed * self.driveInputScalar
-                    ) # DRive left with negative X (left)
-                    .with_rotational_rate(
-                        -self.rotInputShaper(self.filteredInputs[2]) * self.maxAngularRate * min(self.driveInputScalar * 2, 1)
-                    ) # Drive counterclockwise with negative X (left)
-                )
+    def _fieldCentricRequest(self) -> swerve.requests.FieldCentric:
+        leftX, leftY, rightX = self.filteredInputs
+        shapedX, shapedY = self.inputShaper(leftY, leftX)
+        linearScale = self.maxSpeed * self.driveInputScalar
+        return (
+            self.drive
+            .with_velocity_x(-shapedX * linearScale)  # forward with negative Y
+            .with_velocity_y(-shapedY * linearScale)  # left with negative X
+            .with_rotational_rate(  # counterclockwise with negative X
+                -self.rotInputShaper(rightX)
+                * self.maxAngularRate
+                * min(self.driveInputScalar * 2, 1)
             )
         )
 
-        # Idle while the robot is diabled. This ensures the configured
-        # neutral mode is applied to the drive motors while diabled.
-        idle = swerve.requests.Idle()
-        Trigger(DriverStation.isDisabled).whileTrue(
-            self.drivetrain.apply_request(lambda: idle).ignoringDisable(True)
+    # -------------------------------------------------------------- bindings
+
+    def configureButtonBindings(self) -> None:
+        """Configure the button bindings for user input."""
+
+        self.drivetrain.set_default_command(
+            self.drivetrain.apply_request(self._fieldCentricRequest)
         )
 
-        self.drivingController.a().whileTrue(self.drivetrain.apply_request(lambda: self.brake))
-        self.drivingController.b().whileTrue(
+        # Idle while disabled so the configured neutral mode is applied.
+        Trigger(RobotState.is_disabled).while_true(
+            self.drivetrain.apply_request(lambda: self.idle).ignoring_disable(True)
+        )
+
+        # Bottom face button (A on Xbox): X-lock the wheels
+        self.drivingController.face_down().while_true(
+            self.drivetrain.apply_request(lambda: self.brake)
+        )
+        # Right face button (B on Xbox): point wheels in the left stick direction
+        self.drivingController.face_right().while_true(
             self.drivetrain.apply_request(
                 lambda: self.point.with_module_direction(
-                    Rotation2d(-self.drivingController.getLeftY(), -self.drivingController.getLeftX())
+                    Rotation2d(
+                        -self.drivingController.get_left_y(),
+                        -self.drivingController.get_left_x(),
+                    )
                 )
             )
         )
-
-        # Bind the reset gyro command to the X button on the controller
-        self.drivingController.x().onTrue(
-            self.drivetrain.runOnce(lambda: self.drivetrain.seed_field_centric())
+        # Left face button (X on Xbox): reset field-centric heading
+        self.drivingController.face_left().on_true(
+            self.drivetrain.run_once(self.drivetrain.seed_field_centric)
         )
 
-        self.drivingController.leftBumper().onTrue(
-            InstantCommand(self.goSlow)
-        ).onFalse(
-            InstantCommand(self.goMedium)
+        # Speed modes
+        self.drivingController.left_bumper().on_true(
+            commands2.InstantCommand(lambda: self.setDriveScalar(0.1))
+        ).on_false(
+            commands2.InstantCommand(lambda: self.setDriveScalar(0.5))
+        )
+        self.drivingController.left_trigger().on_true(
+            commands2.InstantCommand(lambda: self.setDriveScalar(1.0))
+        ).on_false(
+            commands2.InstantCommand(lambda: self.setDriveScalar(0.5))
         )
 
-        self.drivingController.leftTrigger().onTrue(
-            InstantCommand(self.goFast)
-        ).onFalse(
-            InstantCommand(self.goMedium)
+        # Example binding for the boilerplate subsystem/command
+        self.operatorController.face_down().while_true(
+            BoilerCommand(self.boilerSubsystem)
         )
 
-        self.operatorController.rightBumper().onTrue(
-            InstantCommand(self.toggleIntakeMotors)
-        )
-
-        self.operatorController.rightTrigger().onTrue(
-            InstantCommand(self.feeder.feedForward)
-            # InstantCommand(self.feeder.feedForward).alongWith(InstantCommand(lambda: self.shooter.shootFromTunable())).alongWith(InstantCommand(lambda: self.hood.hoodFromTunable()))
-
-        ).onFalse(
-            InstantCommand(self.feeder.stopFeed)
-        )
-
-        self.operatorController.leftBumper().onTrue(
-            InstantCommand(self.intake.reverseIntake)
-        ).onFalse(
-            InstantCommand(self.intake.stopIntake)
-        )
-
-        self.operatorController.leftTrigger().onTrue(
-            InstantCommand(self.feeder.reverseFeed)
-        ).onFalse(
-            InstantCommand(self.feeder.stopFeed)
-        )
-
-        self.operatorController.x().onTrue(
-            InstantCommand(self.toggleIntake)
-        )
-
-        self.operatorController.a().whileTrue(
-            # InstantCommand(lambda: self.shooter.shootFromTunable()).alongWith(InstantCommand(lambda: self.hood.hoodFromTunable()))
-
-            InstantCommand(lambda: self.shooter.setRPM(self.shooter.getCalibration(self.turret.targetDistance).rpm))
-            .alongWith(
-                InstantCommand(lambda: self.hood.setHood(self.shooter.getCalibration(self.turret.targetDistance).hoodAngle))
-            )
-        ).onFalse(
-            InstantCommand(self.shooter.stopShooter).alongWith(InstantCommand(lambda: self.hood.lowerHood()))
-        )
-
-        self.drivetrain.register_telemetry(
-            lambda state: self._logger.telemeterize(state)
-        )
-
-        #TODO add other button bindings as needed
-
-    def getAutonomousCommand(self) -> Command:
-        return self.autoChooser.getSelected()
-
-    # not needed since commands2.Subsystem automatically 
-    # calls the update function inside the subsystem 
-    # each robot iteration
-
-    # def updateHardware(self):
-    #     """Call the update methods of each subsystem."""
-    #     pass
+    def getAutonomousCommand(self) -> commands2.Command | None:
+        # TODO: PathPlannerLib is not yet available for 2027; add autos here.
+        return None

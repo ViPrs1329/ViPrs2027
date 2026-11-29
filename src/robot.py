@@ -1,94 +1,84 @@
-import time
-import wpilib
-from wpilib import Timer
+import gc
+
 import commands2
+import wpilib
+
 from robotContainer import RobotContainer
 
+
 class MyRobot(commands2.TimedCommandRobot):
+    """
+    2027 note: robotInit() was removed from TimedRobot -- all initialization
+    happens in __init__. Lifecycle methods are snake_case, and "test" mode is
+    now "utility" mode. TimedCommandRobot runs the CommandScheduler for us.
+    """
 
-    def robotInit(self) -> None:
-        """
-        This function is called upon program startup and
-        should be used for any initialization code.
-        """
+    def __init__(self) -> None:
+        super().__init__()
 
-        self.robotContainer: RobotContainer
-        self.autonomousCommand: commands2.Command | None
+        self.robotContainer = RobotContainer()
+        self.autonomousCommand: commands2.Command | None = None
 
-        try:
-            self.robotContainer = RobotContainer()
-            self.autonomousCommand = None
-        except Exception as e:
-            raise RuntimeError(f"Failed to initialize RobotContainer:\n{e}")
-        self.lasttime = 0
+        # Move everything allocated during startup out of the garbage
+        # collector's view, so later collections are small and don't cause
+        # long pauses (and loop overruns) mid-match.
+        gc.collect()
+        gc.freeze()
 
-    def robotPeriodic(self):
-        commands2.CommandScheduler.getInstance().run()
-        # print(time.perf_counter() - self.lasttime)
-        self.lasttime = time.perf_counter()
-        estimated = self.robotContainer.limelightSubsystem.getEstimatedPose()
-        if estimated is not None:
-            self.robotContainer.drivetrain.add_vision_measurement(estimated.pose, estimated.timestampSeconds, (6, 6, 6))
+    def robot_periodic(self) -> None:
+        """Called every loop, in every mode."""
+        self.robotContainer.updateTelemetry()
 
-        
-    def autonomousInit(self):
-        """This function is run once each time the robot enters autonomous mode."""
+    # ---------------- Disabled ----------------
 
-        self.robotContainer.turret.syncMotorWithEncoder()
-
-        self.autonomousCommand = self.robotContainer.getAutonomousCommand()
-        if self.autonomousCommand is not None:
-            self.autonomousCommand.schedule()
-
-    def autonomousPeriodic(self):
-        """This function is called periodically during autonomous."""
-        self.robotContainer.turret.setRobotPose(self.robotContainer.drivetrain.get_state().pose)
-
-    def autonomousExit(self) -> None:
-        if self.autonomousCommand is not None:
-            self.autonomousCommand.cancel()
-
-        self.autonomousCommand = None
-
-    def disabledInit(self):
-        """This function is called initially when disabledd"""
-        self.robotContainer.turret.syncMotorWithEncoder()
-
-    def disabledPeriodic(self):
+    def disabled_init(self) -> None:
         pass
 
-    def teleopInit(self): 
-        """This function is called once each time the robot enters teleoperated mode."""
+    def disabled_periodic(self) -> None:
+        pass
+
+    # ---------------- Autonomous ----------------
+
+    def autonomous_init(self) -> None:
+        self.autonomousCommand = self.robotContainer.getAutonomousCommand()
+        if self.autonomousCommand is not None:
+            # Command.schedule() is deprecated in 2027
+            commands2.CommandScheduler.get_instance().schedule(self.autonomousCommand)
+
+    def autonomous_periodic(self) -> None:
+        pass
+
+    def autonomous_exit(self) -> None:
         if self.autonomousCommand is not None:
             self.autonomousCommand.cancel()
-            
         self.autonomousCommand = None
-        self.robotContainer.turret.syncMotorWithEncoder()
-        
-    def teleopPeriodic(self):
-        """This function is called periodically during teleoperated mode."""
-        self.robotContainer.updateFilteredInputs([
-            self.robotContainer.drivingController.getLeftX(),
-            self.robotContainer.drivingController.getLeftY(),
-            self.robotContainer.drivingController.getRightX()
-        ])
 
-        self.robotContainer.turret.setRobotPose(self.robotContainer.drivetrain.get_state().pose)
-        
-    def testInit(self): 
-        """This function is called once each time the robot enters test mode."""
-        self.robotContainer.turret.syncMotorWithEncoder()
-        
-    def testPeriodic(self): 
-        """This function is called periodically during test mode."""
+    # ---------------- Teleop ----------------
 
-    def simulationInit(self):
-        self.robotContainer.turret.syncMotorWithEncoder()
+    def teleop_init(self) -> None:
+        if self.autonomousCommand is not None:
+            self.autonomousCommand.cancel()
+        self.autonomousCommand = None
 
-    def simulationPeriodic(self):
-        """"This function is called periodically during the simulation mode"""
-        
+    def teleop_periodic(self) -> None:
+        self.robotContainer.updateFilteredInputs()
+
+    # ---------------- Utility (formerly Test) ----------------
+
+    def utility_init(self) -> None:
+        commands2.CommandScheduler.get_instance().cancel_all()
+
+    def utility_periodic(self) -> None:
+        pass
+
+    # ---------------- Simulation ----------------
+
+    def simulation_init(self) -> None:
+        pass
+
+    def simulation_periodic(self) -> None:
+        pass
 
 
 if __name__ == "__main__":
-    wpilib.run(MyRobot)
+    MyRobot.main(MyRobot)

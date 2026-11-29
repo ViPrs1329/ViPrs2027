@@ -1,6 +1,8 @@
 from typing import TYPE_CHECKING, overload
 from phoenix6 import CANBus, configs, hardware, signals, swerve, units
-from wpimath.units import inchesToMeters
+from wpimath.units import inches_to_meters
+
+from constants import CANBuses
 from robotPhysicalConstants import DrivePhysicalConstants as DPC
 
 if TYPE_CHECKING:
@@ -89,8 +91,9 @@ class TunerConstants:
     _pigeon_configs: configs.Pigeon2Configuration | None = None
 
     # CAN bus that the devices are located on;
-    # All swerve devices must share the same CAN bus
-    canbus = CANBus("Drive CANivore", "./logs/example.hoot")
+    # All swerve devices must share the same CAN bus.
+    # 2027: the drivetrain runs on the SystemCore native bus can_s0.
+    canbus = CANBus(CANBuses.drivetrain)
 
     # Theoretical free speed (m/s) at 12 V applied output;
     # This needs to be tuned to your individual robot
@@ -102,7 +105,7 @@ class TunerConstants:
 
     _drive_gear_ratio = 6.746031746031747
     _steer_gear_ratio = 21.428571428571427
-    _wheel_radius: units.meter = inchesToMeters(2)
+    _wheel_radius: units.meter = inches_to_meters(2)
 
     _invert_left_side = False
     _invert_right_side = True
@@ -118,7 +121,7 @@ class TunerConstants:
 
     drivetrain_constants = (
         swerve.SwerveDrivetrainConstants()
-        .with_can_bus_name(canbus.name)
+        .with_network(canbus)
         .with_pigeon2_id(_pigeon_id)
         .with_pigeon2_configs(_pigeon_configs)
     )
@@ -160,8 +163,8 @@ class TunerConstants:
     _front_left_steer_motor_inverted = True
     _front_left_encoder_inverted = False
 
-    _front_left_x_pos: units.meter = inchesToMeters(11)
-    _front_left_y_pos: units.meter = inchesToMeters(11)
+    _front_left_x_pos: units.meter = inches_to_meters(11)
+    _front_left_y_pos: units.meter = inches_to_meters(11)
 
     # Front Right
     _front_right_drive_motor_id = 4
@@ -171,8 +174,8 @@ class TunerConstants:
     _front_right_steer_motor_inverted = True
     _front_right_encoder_inverted = False
 
-    _front_right_x_pos: units.meter = inchesToMeters(11)
-    _front_right_y_pos: units.meter = inchesToMeters(-11)
+    _front_right_x_pos: units.meter = inches_to_meters(11)
+    _front_right_y_pos: units.meter = inches_to_meters(-11)
 
     # Back Left
     _back_left_drive_motor_id = 7
@@ -182,8 +185,8 @@ class TunerConstants:
     _back_left_steer_motor_inverted = True
     _back_left_encoder_inverted = False
 
-    _back_left_x_pos: units.meter = inchesToMeters(-11)
-    _back_left_y_pos: units.meter = inchesToMeters(11)
+    _back_left_x_pos: units.meter = inches_to_meters(-11)
+    _back_left_y_pos: units.meter = inches_to_meters(11)
 
     # Back Right
     _back_right_drive_motor_id = 10
@@ -193,8 +196,8 @@ class TunerConstants:
     _back_right_steer_motor_inverted = True
     _back_right_encoder_inverted = False
 
-    _back_right_x_pos: units.meter = inchesToMeters(-11)
-    _back_right_y_pos: units.meter = inchesToMeters(-11)
+    _back_right_x_pos: units.meter = inches_to_meters(-11)
+    _back_right_y_pos: units.meter = inches_to_meters(-11)
 
 
     front_left = _constants_creator.create_module_constants(
@@ -339,11 +342,11 @@ class TunerSwerveDrivetrain(
                                             CAN FD, and 100 Hz on CAN 2.0.
         :type odometry_update_frequency:    units.hertz
         :param odometry_standard_deviation: The standard deviation for odometry calculation
-                                            in the form [x, y, theta]áµ€, with units in meters
+                                            in the form [x, y, theta]ᵀ, with units in meters
                                             and radians
         :type odometry_standard_deviation:  tuple[float, float, float]
         :param vision_standard_deviation:   The standard deviation for vision calculation
-                                            in the form [x, y, theta]áµ€, with units in meters
+                                            in the form [x, y, theta]ᵀ, with units in meters
                                             and radians
         :type vision_standard_deviation:    tuple[float, float, float]
         :param modules:                     Constants for each specific module

@@ -1,75 +1,87 @@
 {
-  "Docking": {
-    "Data": []
-  },
-  "MainWindow": {
-    "GLOBAL": {
-      "font": "Proggy Dotted",
-      "fps": "120",
-      "height": "981",
-      "maximized": "0",
-      "style": "0",
-      "userScale": "2",
-      "width": "918",
-      "xpos": "1",
-      "ypos": "38"
-    }
-  },
+  "Docking": {"Data": []},
+  "MainWindow": {"GLOBAL": {
+    "font": "Proggy Dotted",
+    "fps": "120",
+    "height": "981",
+    "maximized": "0",
+    "style": "0",
+    "userScaling": "100",
+    "width": "1238",
+    "xpos": "1",
+    "ypos": "66"
+  }},
+  "Table": {"0xED901DC8,2": {"RefScale": "13"}},
   "Window": {
-    "###/Pose": {
+    "\/Pose": {
       "Collapsed": "0",
       "Pos": "444,75",
       "Size": "400,200"
     },
-    "###/SmartDashboard/Auto Chooser": {
+    "\/SmartDashboard\/Auto Chooser": {
       "Collapsed": "0",
       "Pos": "350,41",
       "Size": "254,54"
     },
-    "###FMS": {
+    "DS": {
       "Collapsed": "0",
-      "Pos": "3,533",
-      "Size": "283,140"
-    },
-    "###Joysticks": {
-      "Collapsed": "0",
-      "Pos": "248,469",
-      "Size": "796,73"
-    },
-    "###NetworkTables": {
-      "Collapsed": "0",
-      "Pos": "250,277",
-      "Size": "750,185"
-    },
-    "###NetworkTables Info": {
-      "Collapsed": "0",
-      "Pos": "250,130",
-      "Size": "750,145"
-    },
-    "###Other Devices": {
-      "Collapsed": "0",
-      "Pos": "899,20",
-      "Size": "250,695"
-    },
-    "###System Joysticks": {
-      "Collapsed": "0",
-      "Pos": "6,309",
-      "Size": "192,218"
-    },
-    "###Timing": {
-      "Collapsed": "0",
-      "Pos": "5,137",
-      "Size": "135,173"
+      "Pos": "4,657",
+      "Size": "179,174"
     },
     "Debug##Default": {
       "Collapsed": "0",
       "Pos": "60,60",
       "Size": "400,400"
     },
+    "Display": {
+      "Collapsed": "0",
+      "Pos": "250,20",
+      "Size": "650,320"
+    },
+    "FMS": {
+      "Collapsed": "0",
+      "Pos": "3,533",
+      "Size": "283,140"
+    },
+    "Joysticks": {
+      "Collapsed": "0",
+      "Pos": "248,469",
+      "Size": "796,164"
+    },
+    "Keyboard 0 Settings": {
+      "Collapsed": "0",
+      "Pos": "419,122",
+      "Size": "300,560"
+    },
+    "NetworkTables": {
+      "Collapsed": "0",
+      "Pos": "250,277",
+      "Size": "750,185"
+    },
+    "NetworkTables Info": {
+      "Collapsed": "0",
+      "Pos": "250,130",
+      "Size": "750,145"
+    },
+    "Other Devices": {
+      "Collapsed": "0",
+      "Pos": "899,20",
+      "Size": "250,695"
+    },
     "Robot State": {
       "Collapsed": "0",
       "Pos": "5,20",
-      "Size": "99,116"
+      "Size": "299,164"
+    },
+    "System Joysticks": {
+      "Collapsed": "0",
+      "Pos": "6,405",
+      "Size": "192,228"
+    },
+    "Timing": {
+      "Collapsed": "0",
+      "Pos": "-5,202",
+      "Size": "321,198"
     }
   }
 }
