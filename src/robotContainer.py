@@ -1,5 +1,3 @@
-import math
-
 import commands2
 from commands2.button import CommandGamepad, Trigger
 
@@ -9,11 +7,13 @@ from wpimath import Rotation2d
 from wpimath.units import rotations_to_radians
 
 from commands.boilerCommand import BoilerCommand
-from constants import Controllers
+from constants import Controllers, DriverInput
+from driverInput import DriveInputFilter
 from driveTelemetry import Telemetry
 from generated.tuner_constants import TunerConstants
 from subsystems.boilerSubsystem import BoilerSubsystem
 from subsystems.krakenDriveSubsystem import CommandSwerveDrivetrain
+from tuning.tunable import TunableSlot0Gains
 
 
 class RobotContainer:
@@ -26,8 +26,14 @@ class RobotContainer:
     def __init__(self) -> None:
         self.maxSpeed: float = TunerConstants.speed_at_12_volts  # m/s at 12 V
         self.maxAngularRate: float = rotations_to_radians(0.75)  # 3/4 rotation per second
-        self.driveInputScalar: float = 0.5
-        self.filteredInputs: list[float] = [0.0, 0.0, 0.0]
+        self.driveInputScalar: float = 0.5  # speed mode, fraction of max speed
+        self.driveInput = DriveInputFilter(
+            deadband=DriverInput.deadband,
+            translationExponent=DriverInput.translationExponent,
+            rotationExponent=DriverInput.rotationExponent,
+            maxLinearAccel=DriverInput.maxLinearAccel,
+            maxAngularAccel=DriverInput.maxAngularAccel,
+        )
 
         self.initSubsystems()
         self.initControls()
@@ -49,6 +55,15 @@ class RobotContainer:
     def initSubsystems(self) -> None:
         """Instantiate the robot's subsystems."""
         self.drivetrain: CommandSwerveDrivetrain = TunerConstants.create_drivetrain()
+        # Swerve PID/FF gains, editable from the dashboard under
+        # /Tuning/Swerve/Drive and /Tuning/Swerve/Steer, applied on enable.
+        modules = self.drivetrain.modules
+        self.driveGains = TunableSlot0Gains(
+            "Swerve/Drive", TunerConstants.drive_gains, [m.drive_motor for m in modules]
+        )
+        self.steerGains = TunableSlot0Gains(
+            "Swerve/Steer", TunerConstants.steer_gains, [m.steer_motor for m in modules]
+        )
         self.boilerSubsystem = BoilerSubsystem()
 
     def initControls(self) -> None:
@@ -61,12 +76,26 @@ class RobotContainer:
         self.drivingController = CommandGamepad(Controllers.driverPort)
         self.operatorController = CommandGamepad(Controllers.operatorPort)
 
+        # Turn off the built-in per-axis deadband on the driver's drive sticks;
+        # DriveInputFilter applies a radial deadband instead (no axis snapping).
+        driverPad = self.drivingController.get_gamepad()
+        driverPad.set_left_x_deadband(0.0)
+        driverPad.set_left_y_deadband(0.0)
+        driverPad.set_right_x_deadband(0.0)
+
+    # Tiny output deadbands: the driver deadband is handled in DriveInputFilter.
+    # These only make sure a fully released stick gives exactly zero, so the
+    # wheels hold their angle instead of twitching.
+    _OUTPUT_DEADBAND = 0.002  # m/s
+    _ROTATIONAL_OUTPUT_DEADBAND = 0.005  # rad/s
+
     def initSwerveRequests(self) -> None:
         self.drive = (
             swerve.requests.FieldCentric()
             .with_drive_request_type(swerve.SwerveModule.DriveRequestType.VELOCITY)
+            .with_deadband(self._OUTPUT_DEADBAND)
+            .with_rotational_deadband(self._ROTATIONAL_OUTPUT_DEADBAND)
         )
-        self._applyDeadbands()
 
         self.brake = swerve.requests.SwerveDriveBrake()
         self.point = swerve.requests.PointWheelsAt()
@@ -74,56 +103,49 @@ class RobotContainer:
 
     # --------------------------------------------------------- input shaping
 
-    def _applyDeadbands(self) -> None:
-        self.drive = (
-            self.drive
-            .with_deadband(self.maxSpeed * 0.1 * self.driveInputScalar)
-            .with_rotational_deadband(self.maxAngularRate * 0.25 * self.driveInputScalar)
-        )
-
     def setDriveScalar(self, scalar: float) -> None:
+        """Set the speed mode (fraction of max speed)."""
         self.driveInputScalar = scalar
-        self._applyDeadbands()
 
-    @staticmethod
-    def inputShaper(x: float, y: float) -> tuple[float, float]:
-        """Applies a cubic gain curve to the translation input, preserving direction."""
-        d = math.hypot(x, y)
-        if d < 0.0001:
-            return (0.0, 0.0)
-        factor = min(d, 1.0) ** 3
-        return (factor * x / d, factor * y / d)
+    def updateDriveInputs(self) -> None:
+        """Read the driver sticks and update the velocity targets.
 
-    @staticmethod
-    def rotInputShaper(x: float) -> float:
-        """Gain curve for the rotation input."""
-        return x
-
-    def updateFilteredInputs(self) -> None:
-        """Low-pass filters the driver stick inputs. Called from teleop_periodic."""
-        alpha = 0.9  # smoothing factor between 0 and 1
-        targets = (
+        Called from teleop_periodic, which runs before the CommandScheduler,
+        so the drive command always sees this loop's values.
+        """
+        self.driveInput.calculate(
             self.drivingController.get_left_x(),
             self.drivingController.get_left_y(),
             self.drivingController.get_right_x(),
+            maxLinearSpeed=self.maxSpeed * self.driveInputScalar,
+            # Rotation is full speed at the normal (50%) mode and above
+            maxAngularRate=self.maxAngularRate * min(self.driveInputScalar * 2, 1),
         )
-        for i, target in enumerate(targets):
-            self.filteredInputs[i] = alpha * target + (1 - alpha) * self.filteredInputs[i]
+
+    def resetDriveInputs(self) -> None:
+        """Zero the drive targets (called when teleop starts)."""
+        self.driveInput.reset()
 
     def _fieldCentricRequest(self) -> swerve.requests.FieldCentric:
-        leftX, leftY, rightX = self.filteredInputs
-        shapedX, shapedY = self.inputShaper(leftY, leftX)
-        linearScale = self.maxSpeed * self.driveInputScalar
+        """Builds the teleop drive request from the filtered stick targets.
+
+        Runs every loop inside the drivetrain's default command. The with_*
+        calls modify self.drive in place, so no new request objects are
+        allocated each loop.
+        """
         return (
             self.drive
-            .with_velocity_x(-shapedX * linearScale)  # forward with negative Y
-            .with_velocity_y(-shapedY * linearScale)  # left with negative X
-            .with_rotational_rate(  # counterclockwise with negative X
-                -self.rotInputShaper(rightX)
-                * self.maxAngularRate
-                * min(self.driveInputScalar * 2, 1)
-            )
+            .with_velocity_x(self.driveInput.vx)
+            .with_velocity_y(self.driveInput.vy)
+            .with_rotational_rate(self.driveInput.omega)
         )
+
+    def _leftStickDirection(self) -> Rotation2d:
+        """Left stick direction (field-relative) for the point-wheels binding."""
+        x, y = self.driveInput.shapeTranslation(
+            -self.drivingController.get_left_y(), -self.drivingController.get_left_x()
+        )
+        return Rotation2d(x, y)  # (0, 0) gives 0 degrees, i.e. straight ahead
 
     # -------------------------------------------------------------- bindings
 
@@ -146,12 +168,7 @@ class RobotContainer:
         # Right face button (B on Xbox): point wheels in the left stick direction
         self.drivingController.face_right().while_true(
             self.drivetrain.apply_request(
-                lambda: self.point.with_module_direction(
-                    Rotation2d(
-                        -self.drivingController.get_left_y(),
-                        -self.drivingController.get_left_x(),
-                    )
-                )
+                lambda: self.point.with_module_direction(self._leftStickDirection())
             )
         )
         # Left face button (X on Xbox): reset field-centric heading
@@ -159,17 +176,24 @@ class RobotContainer:
             self.drivetrain.run_once(self.drivetrain.seed_field_centric)
         )
 
-        # Speed modes
-        self.drivingController.left_bumper().on_true(
-            commands2.InstantCommand(lambda: self.setDriveScalar(0.1))
-        ).on_false(
-            commands2.InstantCommand(lambda: self.setDriveScalar(0.5))
-        )
-        self.drivingController.left_trigger().on_true(
-            commands2.InstantCommand(lambda: self.setDriveScalar(1.0))
-        ).on_false(
-            commands2.InstantCommand(lambda: self.setDriveScalar(0.5))
-        )
+        # Speed modes: left bumper = slow (10%), left trigger = fast (100%),
+        # neither = normal (50%). Both buttons re-evaluate together, so
+        # releasing one while still holding the other keeps the held mode
+        # (slow wins if both are held).
+        slowButton = self.drivingController.left_bumper()
+        fastButton = self.drivingController.left_trigger()
+
+        def refreshDriveScalar() -> None:
+            if slowButton.get_as_boolean():
+                self.setDriveScalar(0.1)
+            elif fastButton.get_as_boolean():
+                self.setDriveScalar(1.0)
+            else:
+                self.setDriveScalar(0.5)
+
+        updateSpeedMode = commands2.InstantCommand(refreshDriveScalar)
+        slowButton.on_change(updateSpeedMode)
+        fastButton.on_change(updateSpeedMode)
 
         # Example binding for the boilerplate subsystem/command
         self.operatorController.face_down().while_true(

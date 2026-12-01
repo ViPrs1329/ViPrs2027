@@ -4,6 +4,7 @@ import commands2
 import wpilib
 
 from robotContainer import RobotContainer
+from tuning import tunable
 
 
 class MyRobot(commands2.TimedCommandRobot):
@@ -26,7 +27,10 @@ class MyRobot(commands2.TimedCommandRobot):
         gc.freeze()
 
     def robot_periodic(self) -> None:
-        """Called every loop, in every mode."""
+        """Called every loop (20 ms), in every mode, before the mode's periodic.
+
+        Keep this light: anything slow here delays every other loop function.
+        """
         self.robotContainer.updateTelemetry()
 
     # ---------------- Disabled ----------------
@@ -36,6 +40,11 @@ class MyRobot(commands2.TimedCommandRobot):
 
     def disabled_periodic(self) -> None:
         pass
+
+    def disabled_exit(self) -> None:
+        # Runs once on enable (any mode): push any gains edited on the
+        # dashboard while disabled to the motors. See tuning/tunable.py.
+        tunable.applyAll()
 
     # ---------------- Autonomous ----------------
 
@@ -56,12 +65,15 @@ class MyRobot(commands2.TimedCommandRobot):
     # ---------------- Teleop ----------------
 
     def teleop_init(self) -> None:
-        if self.autonomousCommand is not None:
-            self.autonomousCommand.cancel()
-        self.autonomousCommand = None
+        # The auto command is already cancelled in autonomous_exit().
+        # Start the drive targets from zero so stale input from the last
+        # enable can't nudge the robot.
+        self.robotContainer.resetDriveInputs()
 
     def teleop_periodic(self) -> None:
-        self.robotContainer.updateFilteredInputs()
+        # Runs before the CommandScheduler each loop, so the drive default
+        # command always sees this loop's stick values.
+        self.robotContainer.updateDriveInputs()
 
     # ---------------- Utility (formerly Test) ----------------
 

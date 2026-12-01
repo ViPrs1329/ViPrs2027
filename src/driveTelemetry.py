@@ -17,6 +17,9 @@ class Telemetry:
         :param max_speed: Maximum speed
         """
         self._max_speed = max_speed
+        # Start the .hoot log (Phoenix device signals + the extra values below).
+        # On a real robot this writes to the SystemCore's log directory; in sim
+        # it writes to src/logs/.
         SignalLogger.start()
 
         # What to publish over networktables for telemetry
@@ -36,6 +39,8 @@ class Telemetry:
         self._table = self._inst.get_table("Pose")
         self._field_pub = self._table.get_double_array_topic("robotPose").publish()
         self._field_type_pub = self._table.get_string_topic(".type").publish()
+        # The ".type" tag never changes, so set it once instead of every loop
+        self._field_type_pub.set("Field2d")
 
         # Mechanisms to represent the swerve module states
         self._module_mechanisms: list[Mechanism2d] = [Mechanism2d(1, 1) for _ in range(4)]
@@ -52,44 +57,55 @@ class Telemetry:
             for mech in self._module_mechanisms
         ]
 
+        # Precomputed so the per-loop code does no string formatting/division
+        self._module_names = [f"Module {i}" for i in range(4)]
+        self._speed_to_length = 1.0 / (2 * self._max_speed)
+
     def telemeterize(self, state: swerve.SwerveDrivetrain.SwerveDriveState):
         """
         Accept the swerve drive state and telemeterize it to NetworkTables and SignalLogger.
+
+        Called once per robot loop from RobotContainer.updateTelemetry(). Keep it
+        cheap: every attribute read on `state` crosses into C++ and returns a
+        fresh copy, so each one is read once into a local.
         """
-        # Telemeterize the swerve drive state
-        self._drive_pose.set(state.pose)
+        pose = state.pose
+        module_velocities = state.module_velocities
+        module_targets = state.module_targets
+
+        # Structured NT topics (AdvantageScope, Elastic, etc.)
+        self._drive_pose.set(pose)
         self._drive_velocity.set(state.velocity)
-        self._drive_module_velocities.set(state.module_velocities)
-        self._drive_module_targets.set(state.module_targets)
+        self._drive_module_velocities.set(module_velocities)
+        self._drive_module_targets.set(module_targets)
         self._drive_module_positions.set(state.module_positions)
         self._drive_timestamp.set(state.timestamp)
-        if state.odometry_period > 0:
-            self._drive_odometry_frequency.set(1.0 / state.odometry_period)
+        odometry_period = state.odometry_period
+        if odometry_period > 0:  # 0 until the odometry thread has run once
+            self._drive_odometry_frequency.set(1.0 / odometry_period)
 
-        # Also write to log file
-        pose_array = [float(state.pose.x), float(state.pose.y), float(state.pose.rotation().degrees())]
+        # Also write to the .hoot log file
+        pose_array = [pose.x, pose.y, pose.rotation().degrees()]
         module_velocities_array = []
         module_targets_array = []
-        for i in range(4):
-            module_velocities_array.append(state.module_velocities[i].angle.radians())
-            module_velocities_array.append(state.module_velocities[i].velocity)
-            module_targets_array.append(state.module_targets[i].angle.radians())
-            module_targets_array.append(state.module_targets[i].velocity)
+        for velocity, target in zip(module_velocities, module_targets):
+            module_velocities_array += (velocity.angle.radians(), velocity.velocity)
+            module_targets_array += (target.angle.radians(), target.velocity)
 
         SignalLogger.write_double_array("DriveState/Pose", pose_array)
         SignalLogger.write_double_array("DriveState/ModuleVelocities", module_velocities_array)
         SignalLogger.write_double_array("DriveState/ModuleTargets", module_targets_array)
-        SignalLogger.write_double("DriveState/OdometryPeriod", state.odometry_period, "seconds")
+        SignalLogger.write_double("DriveState/OdometryPeriod", odometry_period, "seconds")
 
-        # Telemeterize the pose to a Field2d
-        self._field_type_pub.set("Field2d")
+        # Pose as a Field2d widget
         self._field_pub.set(pose_array)
 
-        # Telemeterize the module states to a Mechanism2d
-        for i, module_velocity in enumerate(state.module_velocities):
-            self._module_speeds[i].set_angle(module_velocity.angle.degrees())
-            self._module_directions[i].set_angle(module_velocity.angle.degrees())
-            self._module_speeds[i].set_length(module_velocity.velocity / (2 * self._max_speed))
+        # Module states as Mechanism2d widgets (arrow length = speed)
+        for i, velocity in enumerate(module_velocities):
+            angle_deg = velocity.angle.degrees()
+            self._module_speeds[i].set_angle(angle_deg)
+            self._module_directions[i].set_angle(angle_deg)
+            self._module_speeds[i].set_length(velocity.velocity * self._speed_to_length)
 
             # 2027: SmartDashboard.putData is replaced by the telemetry library
-            telemetry.log(f"Module {i}", self._module_mechanisms[i])
+            telemetry.log(self._module_names[i], self._module_mechanisms[i])

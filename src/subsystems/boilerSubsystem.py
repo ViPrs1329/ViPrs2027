@@ -1,7 +1,7 @@
 import commands2
 
-from phoenix6 import CANBus
-from phoenix6.controls import DutyCycleOut
+from phoenix6 import CANBus, configs, signals
+from phoenix6.controls import DutyCycleOut, NeutralOut
 from phoenix6.hardware import TalonFX
 
 from constants import Boiler
@@ -21,16 +21,47 @@ class BoilerSubsystem(commands2.Subsystem):
         super().__init__()
 
         self.motor = TalonFX(Boiler.CANids.motor, CANBus(Boiler.canbus))
+
+        # Always apply a full config at startup so the motor never runs with
+        # whatever was left on it from Tuner X or a previous robot program.
+        config = (
+            configs.TalonFXConfiguration()
+            .with_motor_output(
+                configs.MotorOutputConfigs()
+                .with_neutral_mode(signals.NeutralModeValue.BRAKE)
+                .with_inverted(signals.InvertedValue.COUNTER_CLOCKWISE_POSITIVE)
+            )
+            .with_current_limits(
+                configs.CurrentLimitsConfigs()
+                .with_stator_current_limit(Boiler.Consts.statorCurrentLimit)
+                .with_stator_current_limit_enable(True)
+                .with_supply_current_limit(Boiler.Consts.supplyCurrentLimit)
+                .with_supply_current_limit_enable(True)
+            )
+        )
+        status = self.motor.configurator.apply(config)
+        if not status.is_ok():
+            print(f"BoilerSubsystem: failed to configure motor: {status}")
+
+        # Control requests are created once and reused. with_*() updates them
+        # in place, so nothing is allocated in the 20 ms loop.
         self._dutyCycle = DutyCycleOut(0)
+        self._neutral = NeutralOut()
 
     def doSomething(self) -> None:
         self.motor.set_control(self._dutyCycle.with_output(Boiler.Consts.dutyCycle))
 
     def stop(self) -> None:
-        self.motor.set_control(self._dutyCycle.with_output(0))
+        # NeutralOut uses the configured neutral mode (brake/coast)
+        self.motor.set_control(self._neutral)
+
+    # Command factories are a lighter alternative to a separate Command class
+    # for simple actions, e.g. operator.face_up().while_true(boiler.runCommand())
+    def runCommand(self) -> commands2.Command:
+        return self.start_end(self.doSomething, self.stop)
 
     def periodic(self) -> None:
-        """Called once per scheduler run."""
+        """Called once per scheduler run (every 20 ms)."""
         pass
 
     def simulation_periodic(self) -> None:
