@@ -17,6 +17,9 @@
     "neutralMode": "brake",
     "gearRatio": 1.0,
 
+    "startPosition": 0.0,
+    "cancoder": null,
+
     "statorCurrentLimit": 40.0,
     "supplyCurrentLimit": 30.0,
 

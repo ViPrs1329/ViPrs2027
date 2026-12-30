@@ -405,6 +405,8 @@ Every field is required, and names are case-sensitive (`kP`, not `kp`).
 | `inverted` | `false` = counter-clockwise positive, `true` = clockwise positive |
 | `neutralMode` | `"brake"` or `"coast"` |
 | `gearRatio` | Motor rotations per mechanism rotation. Positions, velocities and gains are then in *mechanism* rotations |
+| `startPosition` | Where the mechanism is when the robot code starts, in mechanism rotations, or `null` to leave the position alone. Must be `null` with a CANcoder |
+| `cancoder` | `null`, or the [CANcoder settings](#zeroing-and-cancoders) |
 | `statorCurrentLimit` | A. Limits torque and heat |
 | `supplyCurrentLimit` | A. Limits battery draw. Above 40, Phoenix lowers it to 40 A after 1 s to protect breakers |
 | `forwardSoftLimit`, `reverseSoftLimit` | Mechanism rotations the motor won't drive past, or `null` for off. Only useful once the position has been zeroed |
@@ -412,7 +414,38 @@ Every field is required, and names are case-sensitive (`kP`, not `kp`).
 
 The units of the gains depend on the control request in the code: volts for `PositionVoltage` / `VelocityVoltage`, amps for the `...TorqueCurrentFOC` ones.
 
-**Be careful with `inverted` and `gearRatio`.** They change what the motor's position means, so re-zero the mechanism (or restart the robot code) before using position control again.
+### Zeroing and CANcoders
+
+A motor on its own doesn't know where the mechanism is when it powers up. There are two ways to tell it:
+
+**1. No CANcoder: `startPosition`.** Always start the mechanism in the same place (e.g. the elevator resting at the bottom = `0.0`). It's set **once, when the robot code starts**, not on every enable, because the mechanism has moved by then. So put the mechanism back at its start before restarting the robot code.
+
+**2. With a CANcoder: `offset`.** The CANcoder knows the real angle at power-up, so the mechanism can start anywhere. Best for arms and turrets. Set `startPosition` to `null` and fill in `cancoder`:
+
+```json
+    "startPosition": null,
+    "cancoder": {
+      "canid": 22,
+      "inverted": false,
+      "offset": 0.0,
+      "gearRatio": 1.0,
+      "discontinuityPoint": 0.5
+    },
+```
+
+| Field | Meaning |
+|---|---|
+| `canid` | The CANcoder's ID. It must be on the **same CAN bus** as the motor |
+| `inverted` | `false` = counter-clockwise positive, seen from the LED side. Must count the **same way** as the motor |
+| `offset` | Added to the reading, in CANcoder rotations (-1 to 1) |
+| `gearRatio` | CANcoder rotations per mechanism rotation. Usually 1 (mounted on the mechanism's shaft) |
+| `discontinuityPoint` | Where the angle wraps: 0.5 gives -0.5 to 0.5, 1 gives 0 to 1. Put it in the middle of the range the mechanism can't reach |
+
+To find `offset`: set it to 0 and enable once, then disable and hold the mechanism at its zero position. Read the CANcoder's absolute position in Tuner X and enter the **negative** of it.
+
+The motor's own `gearRatio` stays the full ratio from motor to mechanism. This uses Phoenix's FusedCANcoder mode, which needs a Pro license on the motor. Without one, it falls back to using the CANcoder alone.
+
+**Be careful with `inverted`, `gearRatio` and the CANcoder settings.** They change what the motor's position means, so check the position (and re-zero, or restart the robot code at the start position) before using position control again.
 
 ### If there's a mistake in the file
 
@@ -506,7 +539,7 @@ In 2027, `SmartDashboard` is replaced by the `telemetry` package: `telemetry.log
 2. **Subsystem:** copy `subsystems/boilerSubsystem.py` → `subsystems/elevatorSubsystem.py`, and rename the class. Keep these patterns from the template:
    - Always pass `CANBus(...)` to device constructors.
    - Call `motorConfigs.register(motor)` for each motor in `__init__`. It applies the motor's settings from `motors.json`, so the motor never runs with leftover settings.
-   - If a motor needs a setting that isn't in the file (e.g. a remote CANcoder), pass a base config made with `freshConfig(configs.TalonFXConfiguration)`, **never** plain `configs.TalonFXConfiguration()`. A bug in Phoenix 6 27.0.0b1 makes plain configs share their contents, so one motor's settings leak into others and can make a motor run away.
+   - If a motor needs a setting that isn't in the file (e.g. continuous wrap), pass a base config made with `freshConfig(configs.TalonFXConfiguration)`, **never** plain `configs.TalonFXConfiguration()`. A bug in Phoenix 6 27.0.0b1 makes plain configs share their contents, so one motor's settings leak into others and can make a motor run away.
    - Create control requests (`DutyCycleOut`, `PositionVoltage`, ...) **once** in `__init__` and reuse them with `.with_*()`; don't create new ones every loop.
    - Don't also use `TunableSlot0Gains` on these motors: both would write the same gains.
 3. **Command:** either copy `commands/boilerCommand.py`, or for simple actions use a command factory on the subsystem (see `BoilerSubsystem.runCommand()`, which uses `self.start_end(...)`).
