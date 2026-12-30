@@ -57,9 +57,9 @@ class TunerConstants:
     _drive_closed_loop_output = swerve.ClosedLoopOutputType.TORQUE_CURRENT_FOC
 
     # The type of motor used for the drive motor
-    _drive_motor_type = swerve.DriveMotorArrangement.TALON_FX_INTEGRATED
-    # The type of motor used for the drive motor
-    _steer_motor_type = swerve.SteerMotorArrangement.TALON_FX_INTEGRATED
+    _drive_motor_type = swerve.DriveMotorArrangement.TALON_FX_INTEGRATED_KRAKEN_X60
+    # The type of motor used for the steer motor
+    _steer_motor_type = swerve.SteerMotorArrangement.TALON_FX_INTEGRATED_KRAKEN_X44
 
     # The remote sensor feedback type to use for the steer motors;
     # When not Pro-licensed, Fused*/Sync* automatically fall back to Remote*
@@ -123,8 +123,10 @@ class TunerConstants:
     drivetrain_constants = (
         swerve.SwerveDrivetrainConstants()
         .with_network(canbus)
-        .with_pigeon2_id(_pigeon_id)
-        .with_pigeon2_configs(_pigeon_configs)
+        # Phoenix 6 27.x assumes a Pigeon 3 unless told otherwise; we have a Pigeon 2.
+        .with_pigeon_type(swerve.PigeonArrangement.PIGEON2)
+        .with_pigeon_id(_pigeon_id)
+        .with_pigeon_configs(_pigeon_configs)
     )
 
     _constants_creator: swerve.SwerveModuleConstantsFactory[
@@ -258,6 +260,7 @@ class TunerConstants:
             hardware.TalonFX,
             hardware.TalonFX,
             hardware.CANcoder,
+            hardware.Pigeon2,
             cls.drivetrain_constants,
             [
                 cls.front_left,
@@ -268,7 +271,9 @@ class TunerConstants:
         )
 
 class TunerSwerveDrivetrain(
-    swerve.SwerveDrivetrain[hardware.TalonFX, hardware.TalonFX, hardware.CANcoder]
+    swerve.SwerveDrivetrain[
+        hardware.TalonFX, hardware.TalonFX, hardware.CANcoder, hardware.Pigeon2
+    ]
 ):
     """Swerve Drive class utilizing CTR Electronics' Phoenix 6 API with the selected device types."""
 
@@ -379,6 +384,7 @@ class TunerSwerveDrivetrain(
             hardware.TalonFX,
             hardware.TalonFX,
             hardware.CANcoder,
+            hardware.Pigeon2,
             drivetrain_constants,
             arg0,
             arg1,

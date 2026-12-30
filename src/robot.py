@@ -12,6 +12,9 @@ class MyRobot(commands2.TimedCommandRobot):
     2027 note: robotInit() was removed from TimedRobot -- all initialization
     happens in __init__. Lifecycle methods are snake_case, and "test" mode is
     now "utility" mode. TimedCommandRobot runs the CommandScheduler for us.
+
+    Mode hooks are named *_start / *_end (they were *_init / *_exit before
+    2027.1.0b1). A hook with the wrong name is never called and gives no error.
     """
 
     def __init__(self) -> None:
@@ -27,7 +30,7 @@ class MyRobot(commands2.TimedCommandRobot):
         gc.freeze()
 
     def robot_periodic(self) -> None:
-        """Called every loop (20 ms), in every mode, before the mode's periodic.
+        """Called every loop (20 ms), in every mode, after the mode's periodic.
 
         Keep this light: anything slow here delays every other loop function.
         """
@@ -35,20 +38,20 @@ class MyRobot(commands2.TimedCommandRobot):
 
     # ---------------- Disabled ----------------
 
-    def disabled_init(self) -> None:
+    def disabled_start(self) -> None:
         pass
 
     def disabled_periodic(self) -> None:
         pass
 
-    def disabled_exit(self) -> None:
+    def disabled_end(self) -> None:
         # Runs once on enable (any mode): push any gains edited on the
         # dashboard while disabled to the motors. See tuning/tunable.py.
         tunable.applyAll()
 
     # ---------------- Autonomous ----------------
 
-    def autonomous_init(self) -> None:
+    def autonomous_start(self) -> None:
         self.autonomousCommand = self.robotContainer.getAutonomousCommand()
         if self.autonomousCommand is not None:
             # Command.schedule() is deprecated in 2027
@@ -57,15 +60,15 @@ class MyRobot(commands2.TimedCommandRobot):
     def autonomous_periodic(self) -> None:
         pass
 
-    def autonomous_exit(self) -> None:
+    def autonomous_end(self) -> None:
         if self.autonomousCommand is not None:
             self.autonomousCommand.cancel()
         self.autonomousCommand = None
 
     # ---------------- Teleop ----------------
 
-    def teleop_init(self) -> None:
-        # The auto command is already cancelled in autonomous_exit().
+    def teleop_start(self) -> None:
+        # The auto command is already cancelled in autonomous_end().
         # Start the drive targets from zero so stale input from the last
         # enable can't nudge the robot.
         self.robotContainer.resetDriveInputs()
@@ -77,7 +80,7 @@ class MyRobot(commands2.TimedCommandRobot):
 
     # ---------------- Utility (formerly Test) ----------------
 
-    def utility_init(self) -> None:
+    def utility_start(self) -> None:
         commands2.CommandScheduler.get_instance().cancel_all()
 
     def utility_periodic(self) -> None:
@@ -85,7 +88,7 @@ class MyRobot(commands2.TimedCommandRobot):
 
     # ---------------- Simulation ----------------
 
-    def simulation_init(self) -> None:
+    def simulation_start(self) -> None:
         pass
 
     def simulation_periodic(self) -> None:

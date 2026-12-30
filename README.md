@@ -1,6 +1,6 @@
 # ViPrs2027
 
-Robot code for the 2027 season, written in Python with **RobotPy 2027** (`2027.0.0a8`) for the **Limelight SystemCore** controller (the roboRIO's replacement).
+Robot code for the 2027 season, written in Python with **RobotPy 2027** (`2027.1.0b1`) for the **Limelight SystemCore** controller (the roboRIO's replacement).
 
 Right now the robot is a **swerve drivebase** (SDS MK5n modules, R3 ratio, Kraken X60 drive and Kraken X44 steer), plus a template subsystem and command ("Boiler") to copy when adding mechanisms.
 
@@ -47,7 +47,7 @@ You need **Python 3.15**, the same version that runs on the SystemCore, plus git
   | Linux (bash) | `pip install "robotpy[all]"` (quotes are safest) |
 
 - **Vendor libraries are separate pip packages** and are *not* included in `robotpy[all]`:
-  - **Phoenix 6 (CTRE):** `pip install phoenix6==26.70.0a2`. It has to match the motor firmware (26.70.x for 2027).
+  - **Phoenix 6 (CTRE):** `pip install phoenix6==27.0.0b1`. The motor, CANcoder and Pigeon firmware has to match this version, so update the devices in Phoenix Tuner X whenever it changes.
   - **PathPlannerLib:** `pip install robotpy-pathplannerlib`. ⚠️ As of this writing there is **no 2027 release**; the latest (2026.1.2) targets the 2026 API and won't work here. Install it once a 2027 version is out, and add it to `requires` in `src/pyproject.toml`.
 
 Pin the versions to match `src/pyproject.toml` (that's what gets installed on the robot). Running `python -m robotpy sync` installs exactly what's listed there, so it's the easiest way to stay matched.
@@ -59,8 +59,8 @@ brew install python@3.15
 python3.15 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install "robotpy[all]==2027.0.0a8"
-pip install phoenix6==26.70.0a2
+pip install "robotpy[all]==2027.1.0b1"
+pip install phoenix6==27.0.0b1
 cd src
 python -m robotpy sync
 ```
@@ -72,8 +72,8 @@ winget install Python.Python.3.15
 py -3.15 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install robotpy[all]==2027.0.0a8
-pip install phoenix6==26.70.0a2
+pip install robotpy[all]==2027.1.0b1
+pip install phoenix6==27.0.0b1
 cd src
 python -m robotpy sync
 ```
@@ -93,8 +93,8 @@ sudo apt install python3.15 python3.15-venv
 python3.15 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-pip install "robotpy[all]==2027.0.0a8"
-pip install phoenix6==26.70.0a2
+pip install "robotpy[all]==2027.1.0b1"
+pip install phoenix6==27.0.0b1
 cd src
 python -m robotpy sync
 ```
@@ -158,8 +158,8 @@ robot.py  MyRobot.__init__()
 ### Every 20 ms (50 times a second)
 
 ```
-robot_periodic()      → publish drivetrain telemetry
 <mode>_periodic()     → e.g. teleop_periodic(): read sticks → driver input filter
+robot_periodic()      → publish drivetrain telemetry
 CommandScheduler      → poll buttons, run commands, call each subsystem's periodic()
                         (the drivetrain's default command sends the filtered velocities
                          to the swerve modules)
@@ -171,11 +171,13 @@ CommandScheduler      → poll buttons, run commands, call each subsystem's peri
 
 | Event | Function | What it does |
 |---|---|---|
-| Enabled (any mode) | `disabled_exit()` | Pushes dashboard-edited gains to the motors ([Tuning](#tuning-pid-from-the-dashboard)) |
-| Auto starts | `autonomous_init()` | Schedules the auto command (none yet) |
-| Auto ends | `autonomous_exit()` | Cancels the auto command |
-| Teleop starts | `teleop_init()` | Resets the driver input filter to zero |
-| Utility starts | `utility_init()` | Cancels all commands ("Utility" was called "Test" before 2027) |
+| Enabled (any mode) | `disabled_end()` | Pushes dashboard-edited gains to the motors ([Tuning](#tuning-pid-from-the-dashboard)) |
+| Auto starts | `autonomous_start()` | Schedules the auto command (none yet) |
+| Auto ends | `autonomous_end()` | Cancels the auto command |
+| Teleop starts | `teleop_start()` | Resets the driver input filter to zero |
+| Utility starts | `utility_start()` | Cancels all commands ("Utility" was called "Test" before 2027) |
+
+> ⚠️ These hooks were called `*_init` / `*_exit` before 2027.1.0b1. A hook with the wrong name is **silently never called**, so if a mode change does nothing, check its spelling first.
 
 The swerve's own odometry and module control run on a separate **250 Hz** thread inside Phoenix 6, independent of the 20 ms loop.
 
@@ -213,7 +215,7 @@ ViPrs2027/
 
 ### What each file is for
 
-**`robot.py`**: the robot itself. Keep this file thin: it only calls into `RobotContainer`. Lifecycle functions are `snake_case` in 2027 (`teleop_init`, `robot_periodic`, ...), and there is no `robotInit()`; set things up in `__init__`.
+**`robot.py`**: the robot itself. Keep this file thin: it only calls into `RobotContainer`. Lifecycle functions are `snake_case` in 2027 (`teleop_start`, `robot_periodic`, ...), and there is no `robotInit()`; set things up in `__init__`.
 
 **`robotContainer.py`**: where the robot is "assembled". Look here to find:
 - which subsystems exist (`initSubsystems`)
@@ -235,7 +237,7 @@ ViPrs2027/
 
 **`subsystems/krakenDriveSubsystem.py`**: `CommandSwerveDrivetrain` wraps Phoenix 6's `SwerveDrivetrain` so it works as a command-based `Subsystem`. It provides:
 - `apply_request(lambda: request)`: a command that keeps sending a swerve request (drive, brake, point wheels...)
-- alliance-based field orientation (red alliance flips "forward")
+- alliance-based field orientation: "forward" is always away from the driver, whichever alliance we're on (see [Field coordinates](#field-coordinates))
 - a simulation thread that updates the simulated motors every 5 ms
 
 **`driverInput.py`**: `DriveInputFilter`. See [Driver input pipeline](#driver-input-pipeline).
@@ -383,6 +385,16 @@ The units are different for drive and steer, because they use different control 
 
 So drive kP = 10 means "10 A per 1 rot/s of velocity error", and steer kP = 50 means "50 V per 1 rotation of the module's angle error".
 
+### Field coordinates
+
+2027 changed the field coordinate system:
+
+- The origin (0, 0) is the **center of the field**. It used to be the blue alliance's right corner.
+- **+X points toward the blue alliance wall**, and +Y is to the left when facing +X.
+- So a robot facing away from its driver has a heading of **0° on red** and **180° on blue**, the opposite of 2026.
+
+`CommandSwerveDrivetrain.periodic()` handles this for driving by passing the alliance to `set_operator_forward_direction(alliance)`. Any pose you write by hand (auto starting poses, scoring positions, vision) has to use the new system. 2026 pose numbers won't work.
+
 ### Slip current
 
 `driveSlipCurrent` is the max stator current **per drive motor** (not the whole drivetrain) before the wheel slips. Phoenix uses it as each drive motor's stator limit *and* torque-current limit, so it overrides any drive stator limit. It's currently 30 A, which caps acceleration to roughly 3.3 m/s². Measure the real value: push against a wall and raise the current until the wheels spin.
@@ -469,12 +481,14 @@ python -c "from phoenix6 import swerve; print(dir(swerve.SwerveDrivetrain))"
 | Old (2026) | New (2027) |
 |---|---|
 | `robotInit()` | Use `__init__` |
-| `testInit()` / test mode | `utility_init()` / Utility mode |
+| `teleopInit()` / `teleopExit()` (and the other modes) | `teleop_start()` / `teleop_end()` |
+| `testInit()` / test mode | `utility_start()` / Utility mode |
+| Field origin in the blue corner, +X toward red | Origin at field center, +X toward **blue** |
 | `camelCase` methods (`teleopPeriodic`, `getLeftX`) | `snake_case` (`teleop_periodic`, `get_left_x`) |
 | `DriverStation.getAlliance()` | `MatchState.get_alliance()`; enabled/mode checks are on `RobotState` |
 | `SmartDashboard.putData(...)` | `telemetry.log(...)` |
 | `XboxController` A/B/X/Y | `Gamepad` / `CommandGamepad` `face_down/right/left/up` |
-| `motor.set()` / `stopMotor()` (WPILib motors) | `setThrottle()` / `disable()` |
+| `motor.set()` / `stopMotor()` (WPILib motors) | `set_throttle()` / `set_throttle(0)` (Phoenix motors still have `stop_motor()`) |
 | Timestamps in microseconds | **Nanoseconds** (`RobotController.get_time()`, NT `now()`) |
 | `ChassisSpeeds`, `SwerveModuleState` | `ChassisVelocities`, `SwerveModuleVelocity` |
 | Phoenix `TalonFX(1, "canivore")` | `TalonFX(1, CANBus("name"))` or `CANBus(CANPort.CAN_S0)` |

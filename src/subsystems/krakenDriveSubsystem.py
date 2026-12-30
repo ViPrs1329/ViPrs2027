@@ -2,8 +2,7 @@ from typing import Callable, overload
 
 from commands2 import Command, Subsystem
 from phoenix6 import swerve, units, utils
-from wpilib import Alliance, MatchState, Notifier, RobotController, RobotState
-from wpimath import Rotation2d
+from wpilib import MatchState, Notifier, RobotController, RobotState
 
 
 class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
@@ -14,17 +13,13 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
 
     _SIM_LOOP_PERIOD: units.second = 0.005
 
-    _BLUE_ALLIANCE_PERSPECTIVE_ROTATION = Rotation2d.from_degrees(0)
-    """Blue alliance sees forward as 0 degrees (toward red alliance wall)"""
-    _RED_ALLIANCE_PERSPECTIVE_ROTATION = Rotation2d.from_degrees(180)
-    """Red alliance sees forward as 180 degrees (toward blue alliance wall)"""
-
     @overload
     def __init__(
         self,
         drive_motor_type: type,
         steer_motor_type: type,
         encoder_type: type,
+        pigeon_type: type,
         drivetrain_constants: swerve.SwerveDrivetrainConstants,
         modules: list[swerve.SwerveModuleConstants],
     ) -> None: ...
@@ -35,6 +30,7 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
         drive_motor_type: type,
         steer_motor_type: type,
         encoder_type: type,
+        pigeon_type: type,
         drivetrain_constants: swerve.SwerveDrivetrainConstants,
         odometry_update_frequency: units.hertz,
         modules: list[swerve.SwerveModuleConstants],
@@ -46,6 +42,7 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
         drive_motor_type: type,
         steer_motor_type: type,
         encoder_type: type,
+        pigeon_type: type,
         drivetrain_constants: swerve.SwerveDrivetrainConstants,
         odometry_update_frequency: units.hertz,
         odometry_standard_deviation: tuple[float, float, float],
@@ -58,6 +55,7 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
         drive_motor_type: type,
         steer_motor_type: type,
         encoder_type: type,
+        pigeon_type: type,
         drivetrain_constants: swerve.SwerveDrivetrainConstants,
         arg0=None,
         arg1=None,
@@ -66,7 +64,7 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
     ):
         Subsystem.__init__(self)
         swerve.SwerveDrivetrain.__init__(
-            self, drive_motor_type, steer_motor_type, encoder_type,
+            self, drive_motor_type, steer_motor_type, encoder_type, pigeon_type,
             drivetrain_constants, arg0, arg1, arg2, arg3
         )
 
@@ -99,11 +97,11 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
         if not self._has_applied_operator_perspective or RobotState.is_disabled():
             alliance_color = MatchState.get_alliance()
             if alliance_color is not None:
-                self.set_operator_forward_direction(
-                    self._RED_ALLIANCE_PERSPECTIVE_ROTATION
-                    if alliance_color == Alliance.RED
-                    else self._BLUE_ALLIANCE_PERSPECTIVE_ROTATION
-                )
+                # 2027 field coordinates: the origin is the center of the field and
+                # +X points toward the BLUE wall. So "forward" is 0 degrees for red
+                # drivers and 180 degrees for blue (the opposite of 2026). Phoenix
+                # does that conversion; pass it the Alliance, not a Rotation2d.
+                self.set_operator_forward_direction(alliance_color)
                 self._has_applied_operator_perspective = True
 
     def _start_sim_thread(self) -> None:
