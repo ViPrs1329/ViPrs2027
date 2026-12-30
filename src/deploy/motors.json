@@ -1,0 +1,30 @@
+[
+  {
+    "canbus": "can_s1",
+    "canid": 20,
+    "name": "Boiler template motor",
+
+    "kP": 0.0,
+    "kI": 0.0,
+    "kD": 0.0,
+    "kS": 0.0,
+    "kV": 0.0,
+    "kA": 0.0,
+    "kG": 0.0,
+    "gravityType": "elevator",
+
+    "inverted": false,
+    "neutralMode": "brake",
+    "gearRatio": 1.0,
+
+    "statorCurrentLimit": 40.0,
+    "supplyCurrentLimit": 30.0,
+
+    "forwardSoftLimit": null,
+    "reverseSoftLimit": null,
+
+    "motionMagicVelocity": 0.0,
+    "motionMagicAcceleration": 0.0,
+    "motionMagicJerk": 0.0
+  }
+]

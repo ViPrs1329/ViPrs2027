@@ -16,6 +16,7 @@ Right now the robot is a **swerve drivebase** (SDS MK5n modules, R3 ratio, Krake
 - [Controls](#controls)
 - [Driver input pipeline](#driver-input-pipeline)
 - [Tuning PID from the dashboard](#tuning-pid-from-the-dashboard)
+- [Mechanism motor settings (motors.json)](#mechanism-motor-settings-motorsjson)
 - [Swerve configuration](#swerve-configuration)
 - [CAN bus layout](#can-bus-layout)
 - [Telemetry and logging](#telemetry-and-logging)
@@ -171,7 +172,7 @@ CommandScheduler      → poll buttons, run commands, call each subsystem's peri
 
 | Event | Function | What it does |
 |---|---|---|
-| Enabled (any mode) | `disabled_end()` | Pushes dashboard-edited gains to the motors ([Tuning](#tuning-pid-from-the-dashboard)) |
+| Enabled (any mode) | `disabled_end()` | Pushes dashboard-edited gains to the motors ([Tuning](#tuning-pid-from-the-dashboard)) and re-reads [motors.json](#mechanism-motor-settings-motorsjson) |
 | Auto starts | `autonomous_start()` | Schedules the auto command (none yet) |
 | Auto ends | `autonomous_end()` | Cancels the auto command |
 | Teleop starts | `teleop_start()` | Resets the driver input filter to zero |
@@ -207,8 +208,10 @@ ViPrs2027/
     ├── commands/
     │   └── boilerCommand.py         TEMPLATE command: copy this for new commands
     ├── tuning/
-    │   └── tunable.py         dashboard-editable numbers and PID gains
+    │   ├── tunable.py         dashboard-editable numbers and PID gains
+    │   └── motorConfigs.py    applies deploy/motors.json to the mechanism motors
     ├── deploy/                files copied to the robot as-is (e.g. auto paths, lookup tables)
+    │   └── motors.json        gains, limits, inversion... for every non-drivetrain motor
     ├── logs/                  .hoot logs from sim runs (gitignored)
     ├── ctre_sim/              Phoenix simulated-device state (gitignored)
     └── simgui*.json, networktables.json   sim GUI layout / NT state (from the sim GUI)
@@ -246,6 +249,8 @@ ViPrs2027/
 **`driveTelemetry.py`**: publishes pose, velocities, module states, a Field2d and per-module Mechanism2d drawings, and writes them to the `.hoot` log.
 
 **`tuning/tunable.py`**: see [Tuning PID from the dashboard](#tuning-pid-from-the-dashboard).
+
+**`deploy/motors.json` + `tuning/motorConfigs.py`**: see [Mechanism motor settings](#mechanism-motor-settings-motorsjson).
 
 **`subsystems/boilerSubsystem.py` + `commands/boilerCommand.py`**: templates ("boilerplate"). The motor config, control-request reuse and command structure in them are the patterns to follow.
 
@@ -320,7 +325,7 @@ Currently tunable: `/Tuning/Swerve/Drive/{kP,kI,kD,kS,kV,kA}` and `/Tuning/Swerv
 
 ### Making other things tunable
 
-**PID gains for any Phoenix 6 motor(s) using Slot 0:**
+**PID gains** for Phoenix 6 motors using Slot 0. Mechanism motors normally get their gains from [motors.json](#mechanism-motor-settings-motorsjson), so use one or the other for a motor, not both:
 
 ```python
 from phoenix6 import configs
@@ -360,6 +365,61 @@ rpm = self.shooterRPM.get()
 ```
 
 Option B takes effect immediately, even while enabled, so only use it for values that are safe to change mid-motion.
+
+---
+
+## Mechanism motor settings (motors.json)
+
+Every motor that **isn't** part of the drivetrain gets its settings from [`src/deploy/motors.json`](src/deploy/motors.json). The file is read when the robot code starts and **again on every enable**, so you can tune by editing it on the robot. (Swerve gains are tuned from the [dashboard](#tuning-pid-from-the-dashboard) instead.)
+
+### Tuning on the robot
+
+1. **Disable** the robot and connect to its network.
+2. Open the file on the robot:
+   ```bash
+   ssh systemcore@10.13.29.2
+   ```
+   ```bash
+   nano /home/systemcore/py/deploy/motors.json
+   ```
+   Edit, then save with Ctrl+O, Enter. You can leave `nano` open between tries.
+3. **Enable.** The console prints what changed, e.g. `[Motors] Elevator (can_s1 ID 21): kP 2.0 -> 3.5`.
+4. When you're happy, **copy the file back to your computer and commit it** (run from the repo root on your computer):
+   ```bash
+   scp systemcore@10.13.29.2:/home/systemcore/py/deploy/motors.json src/deploy/motors.json
+   ```
+
+> ⚠️ **Deploying replaces the file on the robot with the one on your computer.** Do step 4 before anyone deploys, or your tuning is lost.
+
+### Fields
+
+Every field is required, and names are case-sensitive (`kP`, not `kp`).
+
+| Field | Meaning |
+|---|---|
+| `canbus`, `canid` | Which motor this is, e.g. `"can_s1"`, `20`. Must match the IDs in `constants.py`; changing them here doesn't move the motor to another ID |
+| `name` | A label for people and console messages. It does **not** rename the device |
+| `kP`, `kI`, `kD` | Feedback gains (Slot 0) |
+| `kS`, `kV`, `kA` | Feedforward: friction, velocity, acceleration |
+| `kG`, `gravityType` | Gravity feedforward: `"elevator"` (constant) or `"arm"` (changes with angle; position 0 must be horizontal) |
+| `inverted` | `false` = counter-clockwise positive, `true` = clockwise positive |
+| `neutralMode` | `"brake"` or `"coast"` |
+| `gearRatio` | Motor rotations per mechanism rotation. Positions, velocities and gains are then in *mechanism* rotations |
+| `statorCurrentLimit` | A. Limits torque and heat |
+| `supplyCurrentLimit` | A. Limits battery draw. Above 40, Phoenix lowers it to 40 A after 1 s to protect breakers |
+| `forwardSoftLimit`, `reverseSoftLimit` | Mechanism rotations the motor won't drive past, or `null` for off. Only useful once the position has been zeroed |
+| `motionMagicVelocity`, `motionMagicAcceleration`, `motionMagicJerk` | Motion Magic limits (rot/s, rot/s², rot/s³). Ignored unless the code uses a Motion Magic request |
+
+The units of the gains depend on the control request in the code: volts for `PositionVoltage` / `VelocityVoltage`, amps for the `...TorqueCurrentFOC` ones.
+
+**Be careful with `inverted` and `gearRatio`.** They change what the motor's position means, so re-zero the mechanism (or restart the robot code) before using position control again.
+
+### If there's a mistake in the file
+
+The robot code keeps running. The problem is printed to the console and shown as an alert on the dashboard:
+
+- **On an enable:** the motor keeps its last good settings.
+- **At startup:** there are no good settings yet, so that motor is locked at zero output. Fix the file and re-enable to unlock it.
 
 ---
 
@@ -442,13 +502,13 @@ In 2027, `SmartDashboard` is replaced by the `telemetry` package: `telemetry.log
 
 ## Adding a new mechanism
 
-1. **Constants:** add a class to `constants.py` with the CAN bus, IDs and setpoints (copy `Boiler`).
+1. **Constants:** add a class to `constants.py` with the CAN bus, IDs and setpoints (copy `Boiler`), and add an entry with the same bus and ID to [`deploy/motors.json`](#mechanism-motor-settings-motorsjson) (copy the Boiler entry).
 2. **Subsystem:** copy `subsystems/boilerSubsystem.py` → `subsystems/elevatorSubsystem.py`, and rename the class. Keep these patterns from the template:
    - Always pass `CANBus(...)` to device constructors.
-   - Apply a **full** `TalonFXConfiguration` in `__init__` (neutral mode, inversion, current limits), so the motor never runs with leftover settings.
-   - Create it with `freshConfig(configs.TalonFXConfiguration)`, **never** plain `configs.TalonFXConfiguration()`. A bug in Phoenix 6 27.0.0b1 makes plain configs share their contents, so one motor's settings leak into others and can make a motor run away.
+   - Call `motorConfigs.register(motor)` for each motor in `__init__`. It applies the motor's settings from `motors.json`, so the motor never runs with leftover settings.
+   - If a motor needs a setting that isn't in the file (e.g. a remote CANcoder), pass a base config made with `freshConfig(configs.TalonFXConfiguration)`, **never** plain `configs.TalonFXConfiguration()`. A bug in Phoenix 6 27.0.0b1 makes plain configs share their contents, so one motor's settings leak into others and can make a motor run away.
    - Create control requests (`DutyCycleOut`, `PositionVoltage`, ...) **once** in `__init__` and reuse them with `.with_*()`; don't create new ones every loop.
-   - Add `TunableSlot0Gains` if it uses closed-loop control.
+   - Don't also use `TunableSlot0Gains` on these motors: both would write the same gains.
 3. **Command:** either copy `commands/boilerCommand.py`, or for simple actions use a command factory on the subsystem (see `BoilerSubsystem.runCommand()`, which uses `self.start_end(...)`).
 4. **Create and bind it** in `robotContainer.py`: add it in `initSubsystems()`, bind a button in `configureButtonBindings()`.
 5. **Test in sim:** `python -m robotpy sim` from `src/`.
@@ -508,4 +568,4 @@ python -c "from phoenix6 import swerve; print(dir(swerve.SwerveDrivetrain))"
 - [ ] Autonomous: PathPlannerLib isn't released for 2027 yet, so `getAutonomousCommand()` returns `None`.
 - [ ] Vision: add Limelight pose estimates back via `drivetrain.add_vision_measurement(...)`.
 - [ ] Replace the Boiler template with real mechanisms.
-- [ ] Set `Tuning.enabled = False` before competition.
+- [ ] Set `Tuning.enabled = False` before competition (this only affects dashboard tuning, not `motors.json`).

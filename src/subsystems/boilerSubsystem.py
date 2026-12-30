@@ -1,11 +1,11 @@
 import commands2
 
-from phoenix6 import CANBus, configs, signals
+from phoenix6 import CANBus
 from phoenix6.controls import DutyCycleOut, NeutralOut
 from phoenix6.hardware import TalonFX
 
 from constants import Boiler
-from phoenixConfigs import freshConfig
+from tuning import motorConfigs
 
 
 class BoilerSubsystem(commands2.Subsystem):
@@ -23,27 +23,10 @@ class BoilerSubsystem(commands2.Subsystem):
 
         self.motor = TalonFX(Boiler.CANids.motor, CANBus(Boiler.canbus))
 
-        # Always apply a full config at startup so the motor never runs with
-        # whatever was left on it from Tuner X or a previous robot program.
-        # Use freshConfig(), not TalonFXConfiguration(): see phoenixConfigs.py.
-        config = (
-            freshConfig(configs.TalonFXConfiguration)
-            .with_motor_output(
-                configs.MotorOutputConfigs()
-                .with_neutral_mode(signals.NeutralModeValue.BRAKE)
-                .with_inverted(signals.InvertedValue.COUNTER_CLOCKWISE_POSITIVE)
-            )
-            .with_current_limits(
-                configs.CurrentLimitsConfigs()
-                .with_stator_current_limit(Boiler.Consts.statorCurrentLimit)
-                .with_stator_current_limit_enable(True)
-                .with_supply_current_limit(Boiler.Consts.supplyCurrentLimit)
-                .with_supply_current_limit_enable(True)
-            )
-        )
-        status = self.motor.configurator.apply(config)
-        if not status.is_ok():
-            print(f"BoilerSubsystem: failed to configure motor: {status}")
+        # Applies this motor's settings (gains, inversion, current limits, ...)
+        # from deploy/motors.json, now and again on every enable. Add an entry
+        # with the same CAN bus and ID there for each new motor.
+        motorConfigs.register(self.motor)
 
         # Control requests are created once and reused. with_*() updates them
         # in place, so nothing is allocated in the 20 ms loop.

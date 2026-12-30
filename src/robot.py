@@ -4,7 +4,7 @@ import commands2
 import wpilib
 
 from robotContainer import RobotContainer
-from tuning import tunable
+from tuning import motorConfigs, tunable
 
 
 class MyRobot(commands2.TimedCommandRobot):
@@ -48,6 +48,9 @@ class MyRobot(commands2.TimedCommandRobot):
         # Runs once on enable (any mode): push any gains edited on the
         # dashboard while disabled to the motors. See tuning/tunable.py.
         tunable.applyAll()
+        # Re-read deploy/motors.json and update any mechanism motors whose
+        # settings were edited. See tuning/motorConfigs.py.
+        motorConfigs.applyAll()
 
     # ---------------- Autonomous ----------------
 

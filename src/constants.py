@@ -39,9 +39,9 @@ class Boiler:
     canbus: CANPort = CANBuses.mechanisms
 
     class CANids:
+        # Must match the motor's "canid" in deploy/motors.json, which holds its
+        # gains, inversion, current limits, etc.
         motor: int = 20  # TODO: set to a real CAN ID
 
     class Consts:
         dutyCycle: float = 0.2  # fraction of full output (-1 to 1)
-        statorCurrentLimit: float = 40.0  # A, limits torque/heat
-        supplyCurrentLimit: float = 30.0  # A, limits battery draw
