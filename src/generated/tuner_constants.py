@@ -3,6 +3,7 @@ from phoenix6 import CANBus, configs, hardware, signals, swerve, units
 from wpimath.units import inches_to_meters
 
 from constants import CANBuses
+from phoenixConfigs import freshConfig
 from robotPhysicalConstants import DrivePhysicalConstants as DPC  # hand-tuned gains + current limits
 
 if TYPE_CHECKING:
@@ -73,12 +74,13 @@ class TunerConstants:
 
     # Initial configs for the drive and steer motors and the azimuth encoder; these cannot be null.
     # Some configs will be overwritten; check the `with_*_initial_configs()` API documentation.
-    _drive_initial_configs = configs.TalonFXConfiguration().with_current_limits(
+    # freshConfig() is required here: see phoenixConfigs.py. Keep it when re-generating this file.
+    _drive_initial_configs = freshConfig(configs.TalonFXConfiguration).with_current_limits(
         configs.CurrentLimitsConfigs()
         .with_supply_current_limit(DPC.driveSupplyCurrentLimit)
         .with_supply_current_limit_enable(True)
     )
-    _steer_initial_configs = configs.TalonFXConfiguration().with_current_limits(
+    _steer_initial_configs = freshConfig(configs.TalonFXConfiguration).with_current_limits(
         configs.CurrentLimitsConfigs()
         # Swerve azimuth does not require much torque output, so we can set a relatively low
         # stator current limit to help avoid brownouts without impacting performance.
@@ -87,7 +89,7 @@ class TunerConstants:
         .with_supply_current_limit(DPC.steerSupplyCurrentLimit)
         .with_supply_current_limit_enable(True)
     )
-    _encoder_initial_configs = configs.CANcoderConfiguration()
+    _encoder_initial_configs = freshConfig(configs.CANcoderConfiguration)
     # Configs for the Pigeon 2; leave this None to skip applying Pigeon 2 configs
     _pigeon_configs: configs.Pigeon2Configuration | None = None
 

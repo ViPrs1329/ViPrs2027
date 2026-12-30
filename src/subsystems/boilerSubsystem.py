@@ -5,13 +5,14 @@ from phoenix6.controls import DutyCycleOut, NeutralOut
 from phoenix6.hardware import TalonFX
 
 from constants import Boiler
+from phoenixConfigs import freshConfig
 
 
 class BoilerSubsystem(commands2.Subsystem):
     """
     Template subsystem. Copy this file and rename it when making a new subsystem.
 
-    2027 / Phoenix 6 26.70 notes:
+    2027 / Phoenix 6 27.0 notes:
       - Device constructors require a CANBus object (no raw strings).
         Drivetrain lives on can_s0; mechanisms go on can_s1-can_s4.
       - Subsystem methods are snake_case (periodic, set_default_command, run_once, ...).
@@ -24,8 +25,9 @@ class BoilerSubsystem(commands2.Subsystem):
 
         # Always apply a full config at startup so the motor never runs with
         # whatever was left on it from Tuner X or a previous robot program.
+        # Use freshConfig(), not TalonFXConfiguration(): see phoenixConfigs.py.
         config = (
-            configs.TalonFXConfiguration()
+            freshConfig(configs.TalonFXConfiguration)
             .with_motor_output(
                 configs.MotorOutputConfigs()
                 .with_neutral_mode(signals.NeutralModeValue.BRAKE)

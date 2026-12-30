@@ -2,6 +2,7 @@ from typing import Callable, overload
 
 from commands2 import Command, Subsystem
 from phoenix6 import swerve, units, utils
+from phoenix6.sim import TalonFXSimState
 from wpilib import MatchState, Notifier, RobotController, RobotState
 
 
@@ -105,6 +106,12 @@ class CommandSwerveDrivetrain(Subsystem, swerve.SwerveDrivetrain):
                 self._has_applied_operator_perspective = True
 
     def _start_sim_thread(self) -> None:
+        # Phoenix 6 27.0.0b1 simulates the steer motors as Kraken X44s but leaves
+        # each simulated Talon FX set to its default, X60. The mismatch makes the
+        # Talon misread its current, and the steering spins out of control in sim.
+        for module in self.modules:
+            module.steer_motor.sim_state.set_motor_type(TalonFXSimState.MotorType.KRAKEN_X44)
+
         def _sim_periodic():
             current_time = utils.get_current_time_seconds()
             delta_time = current_time - self._last_sim_time

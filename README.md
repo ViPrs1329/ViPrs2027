@@ -196,6 +196,7 @@ ViPrs2027/
     ├── constants.py           ports, CAN buses, IDs, tuning switches
     ├── robotPhysicalConstants.py  swerve gains, current limits, gear ratios, kA math
     ├── driverInput.py         joystick → velocity pipeline (deadband, curve, accel limit)
+    ├── phoenixConfigs.py      freshConfig(): works around a Phoenix 6 beta config bug
     ├── driveTelemetry.py      publishes drivetrain state to NetworkTables + logs
     ├── pyproject.toml         RobotPy version + packages to install on the robot
     ├── generated/
@@ -445,6 +446,7 @@ In 2027, `SmartDashboard` is replaced by the `telemetry` package: `telemetry.log
 2. **Subsystem:** copy `subsystems/boilerSubsystem.py` → `subsystems/elevatorSubsystem.py`, and rename the class. Keep these patterns from the template:
    - Always pass `CANBus(...)` to device constructors.
    - Apply a **full** `TalonFXConfiguration` in `__init__` (neutral mode, inversion, current limits), so the motor never runs with leftover settings.
+   - Create it with `freshConfig(configs.TalonFXConfiguration)`, **never** plain `configs.TalonFXConfiguration()`. A bug in Phoenix 6 27.0.0b1 makes plain configs share their contents, so one motor's settings leak into others and can make a motor run away.
    - Create control requests (`DutyCycleOut`, `PositionVoltage`, ...) **once** in `__init__` and reuse them with `.with_*()`; don't create new ones every loop.
    - Add `TunableSlot0Gains` if it uses closed-loop control.
 3. **Command:** either copy `commands/boilerCommand.py`, or for simple actions use a command factory on the subsystem (see `BoilerSubsystem.runCommand()`, which uses `self.start_end(...)`).

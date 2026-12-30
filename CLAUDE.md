@@ -99,6 +99,8 @@
    - Motor arrangements name the motor: `TALON_FX_INTEGRATED_KRAKEN_X60` / `TALON_FX_INTEGRATED_KRAKEN_X44`.
    - `set_operator_forward_direction()` takes an `Alliance`, not a `Rotation2d` (**passing a `Rotation2d` doesn't raise; it silently acts as red**). Use `set_operator_forward_direction_custom()` for a custom angle.
 
+6. **Shared Config Bug in `27.0.0b1` (Dangerous!):** `configs.TalonFXConfiguration()` (and the CANcoder/Pigeon/etc. ones) share inner objects between instances, so configs leak between motors and can cause runaway. Always use `freshConfig(configs.X)` from `src/phoenixConfigs.py`.
+
 ### Robot CAN Bus Assignment Map
 <!-- Update these assignments to match your robot's actual wiring -->
 - `can_s0` (Bus 0): Drivetrain / Swerve modules & Pigeon 2.0
